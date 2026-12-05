@@ -3,8 +3,11 @@
 # (no extensions, context files, skills or prompt templates: about 1K tokens, not 12K).
 # Usage: qwen-run [-C dir] [-t seconds] "task spec"
 # Needs Ollama on :11434 and the qwen3.5:9b-pi model (32K context, see ~/.pi/agent/models.json).
-# Qwen gets full shell access in dir with no permission prompts: run it only where
-# unintended edits are recoverable. Exit 142 means the time limit was hit.
+# Qwen gets only read, edit and write (no shell), but those still reach anything you
+# can write, with no permission prompts: run it only where unintended edits are
+# recoverable. Exit 142 means the time limit was hit.
+# stdin is /dev/null on purpose: in -p mode pi waits for piped stdin to end, so an
+# open pipe from the caller makes it stall before it ever contacts Ollama.
 set -eu
 
 dir=.
@@ -24,4 +27,5 @@ curl -sf -m 3 http://localhost:11434/api/version >/dev/null ||
 
 cd "$dir"
 exec perl -e 'alarm shift; exec @ARGV' "$secs" \
-  pi -p --no-session -ne -nc -ns -np --model ollama/qwen3.5:9b-pi --thinking off "$1"
+  pi -p --no-session -ne -nc -ns -np --tools read,edit,write \
+  --model ollama/qwen3.5:9b-pi --thinking off "$1" </dev/null
