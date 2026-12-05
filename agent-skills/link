@@ -1,0 +1,104 @@
+#!/bin/sh
+# link on|off|status [skill ...]
+#
+# Turns skills from this folder on or off for ONE project: the directory you
+# run this from. No agent loads anything from this folder until you link it
+# into a project.
+#
+#   ~/dot-files/agent-skills/link on                             every skill
+#   ~/dot-files/agent-skills/link on animation-core animation-ios
+#   ~/dot-files/agent-skills/link off                            every skill
+#   ~/dot-files/agent-skills/link status
+#
+# (Paths assume the dot-files clone is at ~/dot-files; use your clone's path.)
+#
+# "on" creates symlinks in ./.claude/skills/ pointing back into this folder,
+# so an edit or a `git pull` here reaches every linked project.
+# "off" removes only links that point into this folder.
+
+set -eu
+
+usage() {
+    echo "usage: link on|off|status [skill ...]   (run from the project directory)" >&2
+}
+
+# Find this repository even when the script is reached through a symlink.
+self="$0"
+while [ -L "$self" ]; do
+    target=$(readlink "$self")
+    case "$target" in
+        /*) self="$target" ;;
+        *)  self="$(dirname "$self")/$target" ;;
+    esac
+done
+REPO=$(cd "$(dirname "$self")" && pwd -P)
+SKILLS="$REPO/skills"
+DEST="$(pwd)/.claude/skills"
+
+action="${1:-status}"
+if [ $# -gt 0 ]; then shift; fi
+
+case "$action" in
+    on|off|status) ;;
+    *) usage; exit 2 ;;
+esac
+
+# The skills to act on: the names given, or every skill in the repository.
+if [ $# -gt 0 ]; then
+    names="$*"
+else
+    names=$(ls "$SKILLS")
+fi
+
+# The links point into your home directory, so they must never be committed
+# to the project. This ignores one locally, without touching .gitignore.
+ignore_locally() {
+    exclude=$(git rev-parse --git-path info/exclude 2>/dev/null) || return 0
+    pattern="**/.claude/skills/$1"
+    if ! grep -qsxF "$pattern" "$exclude"; then
+        mkdir -p "$(dirname "$exclude")"
+        echo "$pattern" >> "$exclude"
+    fi
+}
+
+status=0
+for name in $names; do
+    source_dir="$SKILLS/$name"
+    link="$DEST/$name"
+
+    if [ ! -f "$source_dir/SKILL.md" ]; then
+        echo "unknown skill: $name   (available: $(ls "$SKILLS" | tr '\n' ' '))" >&2
+        status=1
+        continue
+    fi
+
+    case "$action" in
+        on)
+            if [ -L "$link" ] && [ "$(readlink "$link")" = "$source_dir" ]; then
+                echo "already on: $name"
+            elif [ -e "$link" ] || [ -L "$link" ]; then
+                echo "skipped:    $name   ($link already exists and is not a link to this repository)" >&2
+                status=1
+            else
+                mkdir -p "$DEST"
+                ln -s "$source_dir" "$link"
+                ignore_locally "$name"
+                echo "on:         $name"
+            fi
+            ;;
+        off)
+            if [ -L "$link" ] && [ "$(readlink "$link")" = "$source_dir" ]; then
+                rm "$link"
+                echo "off: $name"
+            fi
+            ;;
+        status)
+            if [ -L "$link" ] && [ "$(readlink "$link")" = "$source_dir" ]; then
+                echo "on:  $name"
+            else
+                echo "off: $name"
+            fi
+            ;;
+    esac
+done
+exit $status

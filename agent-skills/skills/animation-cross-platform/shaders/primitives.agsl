@@ -1,0 +1,227 @@
+// primitives.agsl — canonical shader math, written in AGSL / SkSL.
+//
+// This is the source of truth. Primitives.metal.h is the same code ported to
+// MSL; glsl-shim.glsl makes this file compile as GLSL. The rules that keep it
+// portable are in ../references/dialect-map.md ("Portable subset").
+//
+// AGSL has no #include and no preprocessor: paste the functions you need
+// above your `main`. Everything here is a pure function of its arguments.
+//
+// Units: positions are whatever the host gives you (pixels on Android, points
+// on iOS). Functions that take `px` want the size of ONE OUTPUT PIXEL in
+// those same units, because AGSL has no fwidth().
+
+const float PI  = 3.14159265;
+const float TAU = 6.28318531;
+
+// ---- Coordinates -----------------------------------------------------------
+
+// Position -> 0..1 UV. Origin is top-left on both iOS and Android.
+float2 uvNormalized(float2 p, float2 size) {
+    return p / size;
+}
+
+// Centered and aspect-correct: the SHORT side spans -1..1, so circles stay round.
+float2 uvCentered(float2 p, float2 size) {
+    return (2.0 * p - size) / min(size.x, size.y);
+}
+
+float2 rotate2(float2 v, float angle) {
+    float s = sin(angle);
+    float c = cos(angle);
+    return float2(c * v.x - s * v.y, s * v.x + c * v.y);
+}
+
+// Floored modulo: result has the sign of y, so it wraps cleanly through zero.
+// Use this in new shaders. Do not call mod()/fmod()/% directly: they disagree
+// on negatives (GLSL/AGSL mod floors, MSL fmod and WGSL % truncate).
+float modFloor(float x, float y) {
+    return x - y * floor(x / y);
+}
+
+// Truncating modulo: result has the sign of x, exactly like MSL fmod and WGSL %.
+// Use this only to reproduce an existing shader that relies on that behaviour.
+// (Written with sign/floor/abs because AGSL has no trunc().)
+float modTrunc(float x, float y) {
+    float q = x / y;
+    return x - y * sign(q) * floor(abs(q));
+}
+
+// Returns (radius, angle) with angle in 0..TAU.
+float2 toPolar(float2 v) {
+    return float2(length(v), modFloor(atan(v.y, v.x), TAU));  // MSL/WGSL: atan2
+}
+
+// ---- Shaping ---------------------------------------------------------------
+
+float remap(float x, float inMin, float inMax, float outMin, float outMax) {
+    return outMin + (outMax - outMin) * clamp((x - inMin) / (inMax - inMin), 0.0, 1.0);
+}
+
+// 1 between a and b, 0 outside, with soft edges of half-width w.
+float pulse(float x, float a, float b, float w) {
+    return smoothstep(a - w, a + w, x) - smoothstep(b - w, b + w, x);
+}
+
+// ---- Hash and noise --------------------------------------------------------
+// Float-only on purpose: AGSL has no bitwise integer ops.
+// Use `float` (highp), never `half`, for anything feeding a hash.
+// Keep |p| below ~1e4 or the pattern turns blocky; wrap time before adding it.
+
+float hash21(float2 p) {
+    return fract(sin(dot(p, float2(127.1, 311.7))) * 43758.5453);
+}
+
+// Unit gradient direction for lattice point p.
+float2 grad2(float2 p) {
+    float a = TAU * hash21(p);
+    return float2(cos(a), sin(a));
+}
+
+// Cheapest noise, slightly blocky. Returns 0..1.
+float valueNoise(float2 p) {
+    float2 i = floor(p);
+    float2 f = fract(p);
+    float2 u = f * f * (3.0 - 2.0 * f);
+    float a = hash21(i);
+    float b = hash21(i + float2(1.0, 0.0));
+    float c = hash21(i + float2(0.0, 1.0));
+    float d = hash21(i + float2(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+// Perlin-style gradient noise. Returns about -0.7..0.7.
+float gradientNoise(float2 p) {
+    float2 i = floor(p);
+    float2 f = fract(p);
+    float2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);  // quintic fade
+    float a = dot(grad2(i), f);
+    float b = dot(grad2(i + float2(1.0, 0.0)), f - float2(1.0, 0.0));
+    float c = dot(grad2(i + float2(0.0, 1.0)), f - float2(0.0, 1.0));
+    float d = dot(grad2(i + float2(1.0, 1.0)), f - float2(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+// 2D simplex noise: 3 lattice lookups instead of 4, no axis-aligned artifacts.
+// Returns about -1..1.
+float simplexNoise(float2 p) {
+    const float F2 = 0.36602540;  // (sqrt(3) - 1) / 2
+    const float G2 = 0.21132487;  // (3 - sqrt(3)) / 6
+    float2 i = floor(p + (p.x + p.y) * F2);
+    float2 x0 = p - i + (i.x + i.y) * G2;
+    float2 i1 = (x0.x > x0.y) ? float2(1.0, 0.0) : float2(0.0, 1.0);
+    float2 x1 = x0 - i1 + G2;
+    float2 x2 = x0 - 1.0 + 2.0 * G2;
+    float3 w = max(0.5 - float3(dot(x0, x0), dot(x1, x1), dot(x2, x2)), 0.0);
+    w = w * w * w * w;
+    float3 g = float3(dot(grad2(i), x0), dot(grad2(i + i1), x1), dot(grad2(i + 1.0), x2));
+    return 99.0 * dot(w, g);
+}
+
+// Fractal sum of gradient noise. Returns about -0.5..0.5.
+// The loop bound is a literal because AGSL requires compile-time loop bounds.
+float fbm(float2 p) {
+    float sum = 0.0;
+    float amp = 0.5;
+    for (int i = 0; i < 5; i++) {
+        sum += amp * gradientNoise(p);
+        p = rotate2(p, 0.5) * 2.02 + 17.0;  // rotate + shift hides the lattice
+        amp *= 0.5;
+    }
+    return sum;
+}
+
+// ---- Signed distance fields ------------------------------------------------
+// Negative inside, positive outside, in the same units as p.
+
+float sdCircle(float2 p, float radius) {
+    return length(p) - radius;
+}
+
+float sdBox(float2 p, float2 halfSize) {
+    float2 d = abs(p) - halfSize;
+    return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0);
+}
+
+float sdRoundBox(float2 p, float2 halfSize, float radius) {
+    return sdBox(p, halfSize - radius) - radius;
+}
+
+// Distance to the segment a-b. Subtract a radius to get a capsule.
+float sdSegment(float2 p, float2 a, float2 b) {
+    float2 pa = p - a;
+    float2 ba = b - a;
+    float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+    return length(pa - ba * h);
+}
+
+float opUnion(float a, float b)     { return min(a, b); }
+float opIntersect(float a, float b) { return max(a, b); }
+float opSubtract(float a, float b)  { return max(a, -b); }
+
+// Blends two shapes into one blob; k is the blend radius in distance units.
+float opSmoothUnion(float a, float b, float k) {
+    float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
+    return mix(b, a, h) - k * h * (1.0 - h);
+}
+
+// Antialiased coverage (0..1) of the inside of an SDF.
+float aaFill(float d, float px) {
+    return clamp(0.5 - d / px, 0.0, 1.0);
+}
+
+// Antialiased outline centred on the SDF's zero line.
+float aaStroke(float d, float halfWidth, float px) {
+    return aaFill(abs(d) - halfWidth, px);
+}
+
+// Soft falloff outside a shape: 1 at the edge, ~0.02 at 2 * radius.
+float glow(float d, float radius) {
+    float x = max(d, 0.0) / radius;
+    return exp(-x * x);
+}
+
+// ---- Displacement fields ---------------------------------------------------
+// Each returns an offset to ADD to the position you sample the content at.
+
+// Damped wave travelling outward from `origin`; t = seconds since it started.
+// speed in units/s, amplitude in units, frequency in rad/s, decay in 1/s.
+float2 rippleOffset(float2 p, float2 origin, float t,
+                    float speed, float amplitude, float frequency, float decay) {
+    float2 v = p - origin;
+    float dist = length(v);
+    float local = max(t - dist / speed, 0.0);  // time since the front passed p
+    float wave = amplitude * sin(frequency * local) * exp(-decay * local);
+    float2 dir = dist > 0.0001 ? v / dist : float2(0.0);
+    return dir * wave;
+}
+
+// Refraction near the rim of a convex lens.
+// d = SDF value at p (negative inside), n = outward unit normal of the SDF,
+// rimWidth = how far in from the edge the bending reaches, strength = max shift.
+float2 lensOffset(float d, float2 n, float rimWidth, float strength) {
+    float rim = 1.0 - clamp(-d / rimWidth, 0.0, 1.0);  // 0 deep inside, 1 at edge
+    return -n * rim * rim * strength;
+}
+
+// ---- Colour ----------------------------------------------------------------
+// Both platforms hand you PREMULTIPLIED colour and expect it back.
+
+// Named in full because SkSL already has a built-in called `unpremul`.
+
+half4 premultiply(half4 c) {
+    return half4(c.rgb * c.a, c.a);
+}
+
+half4 unpremultiply(half4 c) {
+    return c.a > 0.0 ? half4(c.rgb / c.a, c.a) : half4(0.0);
+}
+
+float luma(float3 rgb) {
+    return dot(rgb, float3(0.2126, 0.7152, 0.0722));
+}
+
+// Cosine gradient: a + b * cos(TAU * (c * t + d)). Four vec3s describe a ramp.
+float3 palette(float t, float3 a, float3 b, float3 c, float3 d) {
+    return a + b * cos(TAU * (c * t + d));
+}

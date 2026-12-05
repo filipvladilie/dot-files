@@ -13,6 +13,7 @@ My macOS setup for a keyboard-driven tiling desktop: AeroSpace manages windows, 
 | [Starship](https://starship.rs) | Shell prompt | `.config/starship.toml` |
 | [Neovim](https://neovim.io) | Editor, plugins managed by lazy.nvim | `.config/nvim/` |
 | [Claude Code](https://claude.com/claude-code) | User-level config: model tiering, worker agents, skills | `.claude/` |
+| Agent skills | Claude Code skills that load only in projects you link them into | `agent-skills/` |
 
 ## Requirements
 
@@ -278,4 +279,15 @@ Merge `.claude/CLAUDE.md` into your own `~/.claude/CLAUDE.md` by hand instead of
 | `bin/qwen-run` | Helper the `local-first-dev` skill calls to run the local model |
 
 `qwen-run` also needs things this repo does not contain: the Pi coding agent, Ollama serving on port 11434, and the `qwen3.5:9b-pi` model (see the comment at the top of the script). Without them, `tiered-delegation` still works and `local-first-dev` does not.
+
+### Agent skills
+
+`agent-skills/` holds skills that should not load everywhere, such as the animation suite (`animation-core`, `animation-ios`, `animation-android`, `animation-cross-platform`). Do not copy them into `~/.claude/skills/`. Switch them on in one project at a time, from that project's directory:
+
+```sh
+~/dot-files/agent-skills/link on animation-core animation-ios
+~/dot-files/agent-skills/link off
+```
+
+`link on` symlinks the skills into the project's `.claude/skills/` and keeps the links out of the project's git. See `agent-skills/README.md` for the details and for adding a skill.
 
