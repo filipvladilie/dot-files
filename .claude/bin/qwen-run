@@ -1,0 +1,27 @@
+#!/bin/sh
+# Run the local Qwen 3.5 9B on one micro-task through Pi with a minimal prompt
+# (no extensions, context files, skills or prompt templates: about 1K tokens, not 12K).
+# Usage: qwen-run [-C dir] [-t seconds] "task spec"
+# Needs Ollama on :11434 and the qwen3.5:9b-pi model (32K context, see ~/.pi/agent/models.json).
+# Qwen gets full shell access in dir with no permission prompts: run it only where
+# unintended edits are recoverable. Exit 142 means the time limit was hit.
+set -eu
+
+dir=.
+secs=300
+while getopts "C:t:" opt; do
+  case $opt in
+    C) dir=$OPTARG ;;
+    t) secs=$OPTARG ;;
+    *) exit 2 ;;
+  esac
+done
+shift $((OPTIND - 1))
+[ $# -eq 1 ] || { echo 'usage: qwen-run [-C dir] [-t seconds] "task spec"' >&2; exit 2; }
+
+curl -sf -m 3 http://localhost:11434/api/version >/dev/null ||
+  { echo "qwen-run: Ollama not reachable on localhost:11434" >&2; exit 3; }
+
+cd "$dir"
+exec perl -e 'alarm shift; exec @ARGV' "$secs" \
+  pi -p --no-session -ne -nc -ns -np --model ollama/qwen3.5:9b-pi --thinking off "$1"
