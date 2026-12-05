@@ -74,6 +74,14 @@ done
 # volume.sh script is only executed once an actual change in system audio
 # volume is registered. More info about the event system can be found here:
 # https://felixkratz.github.io/SketchyBar/config/events
+#
+
+sketchybar --bar \
+  position=top \
+  sticky=on \
+  height=26 \
+  y_offset=0
+
 sketchybar --add item clock right \
            --set clock update_freq=10 icon=  script="$PLUGIN_DIR/clock.sh" \
            --add item volume right \
@@ -82,6 +90,8 @@ sketchybar --add item clock right \
            --add item battery right \
            --set battery update_freq=120 script="$PLUGIN_DIR/battery.sh" \
            --subscribe battery system_woke power_source_change
+             position=top \
+             sticky=on \
 
 ##### Force all scripts to run the first time (never do this in a script) #####
 sketchybar --update
