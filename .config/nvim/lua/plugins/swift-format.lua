@@ -8,6 +8,7 @@ return {
       formatters_by_ft = {
         swift = { "swiftformat" },
         rust = { "rustfmt" },
+        go = { "goimports-reviser", "gofumpt" },
       },
       format_on_save = function(bufnr)
         local ignore_filetypes = { "oil" }
