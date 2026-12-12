@@ -154,6 +154,15 @@ return {
         },
       })
 
+      -- Rust: lint with clippy instead of plain `cargo check`
+      vim.lsp.config("rust_analyzer", {
+        settings = {
+          ["rust-analyzer"] = {
+            check = { command = "clippy" },
+          },
+        },
+      })
+
       -- Swift: sourcekit-lsp from the active Xcode toolchain. Keep nvim-lspconfig's
       -- root detection, but fall back to the file's directory for loose files.
       local sourcekit = vim.lsp.config.sourcekit or {}

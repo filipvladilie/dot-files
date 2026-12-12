@@ -7,6 +7,7 @@ return {
     conform.setup({
       formatters_by_ft = {
         swift = { "swiftformat" },
+        rust = { "rustfmt" },
       },
       format_on_save = function(bufnr)
         local ignore_filetypes = { "oil" }
@@ -14,7 +15,7 @@ return {
           return
         end
 
-        return { timeout_ms = 500, lsp_fallback = true }
+        return { timeout_ms = 500, lsp_format = "fallback" }
       end,
       log_level = vim.log.levels.ERROR,
     })
