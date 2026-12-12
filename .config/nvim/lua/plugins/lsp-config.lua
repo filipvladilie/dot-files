@@ -142,7 +142,15 @@ return {
 
       vim.lsp.config("lua_ls", {
         settings = {
-          Lua = { diagnostics = { globals = { "vim" } } },
+          Lua = {
+            runtime = { version = "LuaJIT" },
+            diagnostics = { globals = { "vim" } },
+            -- Give lua_ls the Neovim runtime so hover/completion know vim.api, vim.fn, ...
+            workspace = {
+              checkThirdParty = false,
+              library = { vim.env.VIMRUNTIME, "${3rd}/luv/library" },
+            },
+          },
         },
       })
 
@@ -172,6 +180,10 @@ return {
           end
           map("n", "<leader>d", vim.diagnostic.open_float, "Show line diagnostics")
           map("n", "K", vim.lsp.buf.hover, "Show documentation (Hover)")
+          -- Compact docs window; press <leader>k again to jump into it (scroll, copy), q/<Esc> closes it
+          map("n", "<leader>k", function()
+            vim.lsp.buf.hover({ max_width = 110, max_height = 30, border = "rounded" })
+          end, "Show documentation (small window)")
           map("n", "gd", "<cmd>Telescope lsp_definitions trim_text=true<cr>", "Go to Definition")
           map({ "n", "v" }, "<leader>ca", vim.lsp.buf.code_action, "Code Actions")
           map("n", "<leader>rn", vim.lsp.buf.rename, "Rename")
