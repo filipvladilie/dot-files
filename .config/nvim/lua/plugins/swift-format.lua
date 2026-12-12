@@ -9,6 +9,7 @@ return {
         swift = { "swiftformat" },
         rust = { "rustfmt" },
         go = { "goimports-reviser", "gofumpt" },
+        python = { "ruff_organize_imports", "ruff_format" },
       },
       format_on_save = function(bufnr)
         local ignore_filetypes = { "oil" }
